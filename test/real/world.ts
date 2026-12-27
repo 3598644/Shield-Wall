@@ -27,6 +27,8 @@ interface Ask {
   body?: string | Buffer;
   /** The visitor's address. */
   from?: string;
+  /** What Cloudflare adds about a visitor, such as their country. */
+  cf?: object;
   secure?: boolean;
 }
 
@@ -45,7 +47,7 @@ function build(folder: string): void {
   execFileSync(join(ROOT, "node_modules/.bin/wrangler"), ["deploy", "--dry-run", "--outdir", folder], {
     cwd: ROOT,
     stdio: ["ignore", "ignore", "inherit"],
-    env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true" },
   });
 }
 
@@ -63,7 +65,7 @@ const config :Workerd.Config = (
     (name = "site", external = (address = "127.0.0.1:${sitePort}", http = (forwardedProtoHeader = "x-scheme"))),
     (name = "memory", disk = (path = "memory", writable = true)),
   ],
-  sockets = [(name = "front", address = "127.0.0.1:${port}", http = (forwardedProtoHeader = "x-scheme"), service = "shield")],
+  sockets = [(name = "front", address = "127.0.0.1:${port}", http = (forwardedProtoHeader = "x-scheme", cfBlobHeader = "x-cf"), service = "shield")],
 );`;
 
 export async function startWorld(site: Server | RequestListener) {
@@ -127,7 +129,7 @@ export async function startWorld(site: Server | RequestListener) {
 }
 
 /** Sends one request without touching it, and returns the answer exactly as it came. */
-function ask(port: number, path: string, { host = "shop.example", method = "GET", headers = {}, body, from = "198.51.100.7", secure = true }: Ask) {
+function ask(port: number, path: string, { host = "shop.example", method = "GET", headers = {}, body, from = "198.51.100.7", cf = {}, secure = true }: Ask) {
   return new Promise<Answer>((done, fail) => {
     const sending = request(
       {
@@ -140,6 +142,7 @@ function ask(port: number, path: string, { host = "shop.example", method = "GET"
           host,
           "cf-connecting-ip": from,
           "x-scheme": secure ? "https" : "http",
+          "x-cf": JSON.stringify(cf),
           "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0",
           ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }),
           ...headers,

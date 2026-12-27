@@ -42,15 +42,26 @@ test("problems on several sites are gathered at the top, each with its site", ()
   assert.match(top, /a\.example[\s\S]*It broke\.[\s\S]*c\.example[\s\S]*It leaks\./);
 });
 
-test("which site each step was on is shown only when there's more than one", () => {
-  assert.equal(count(show([siteOf("a.example")], [intruderOf()]).match(/<ol class="trail">[\s\S]*?<\/ol>/)![0], "a.example"), 0);
-  const both = show([siteOf("a.example"), siteOf("b.example")], [intruderOf()]);
-  assert.equal(count(both.match(/<ol class="trail">[\s\S]*?<\/ol>/)![0], "a.example"), 1);
+test("a trail names the site when it changes, and only if you have more than one", () => {
+  const at = (site: string, n: number) => ({ at: NOW - 60_000 + n, site, signal: "probe" as const, note: `Step ${n}`, times: 1 });
+  const trail = [at("a.example", 1), at("a.example", 2), at("b.example", 3)];
+  const steps = (names: string[]) => show(names.map((name) => siteOf(name)), [intruderOf({ trail })]).match(/<ol class="trail">[\s\S]*?<\/ol>/)![0];
+  assert.doesNotMatch(steps(["a.example"]), /\.example/);
+  const both = steps(["a.example", "b.example"]);
+  assert.deepEqual([count(both, "on a.example"), count(both, "on b.example")], [1, 1]);
+});
+
+test("a healthy site takes one line, and a broken one says what's wrong", () => {
+  const checks = (problem: string | null) => ["The site answers", "No private files are open"].map((name, i) => ({ name, problem: i ? problem : null, at: NOW - HOUR }));
+  assert.match(show([siteOf("a.example", { checks: checks(null) })]), /Passed all 2 checks 1 h ago/);
+  const broken = show([siteOf("a.example", { checks: checks("/.env is open.") })]);
+  assert.doesNotMatch(broken, /Passed all/);
+  assert.match(broken.slice(broken.indexOf("<article")), /\/\.env is open\./);
 });
 
 test("an intruder's line says who, how far and until when they're blocked", () => {
   const text = show([siteOf("a.example")], [intruderOf({ kind: "AI agent", depth: 4, loot: 125, blockedUntil: NOW + 2 * HOUR + 1 })]);
-  assert.match(text, /AI agent from Netherlands|AI agent from the Netherlands/);
+  assert.match(text, /AI agent from the Netherlands/);
   assert.match(text, /Took 125 fake customers/);
   assert.match(text, /Blocked for 2 h/);
 });

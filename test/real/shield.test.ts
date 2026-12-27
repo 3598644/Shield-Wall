@@ -38,7 +38,8 @@ const press = (fields: Record<string, string>) =>
 const ownersPage = async () => (await world.visit("/", { host: HOME, headers: { cookie } })).text;
 
 test("an attack is refused and never reaches the site", async () => {
-  assert.equal((await world.visit("/item?id=1%27%20or%201=1", { from: THIEF })).status, 403);
+  const cf = { country: "NL", asOrganization: "Example Hosting" };
+  assert.equal((await world.visit("/item?id=1%27%20or%201=1", { from: THIEF, cf })).status, 403);
   assert.equal((await world.visit("/echo", { method: "POST", headers: form, body: "name=%27+or+1%3D1--", from: THIEF })).status, 403);
   assert.deepEqual(reached, []);
 });
@@ -72,7 +73,7 @@ test("the owner signs in and sees all of it", async () => {
   assert.equal(right.status, 303);
   cookie = right.headers["set-cookie"]![0].split(";")[0];
   const page = await ownersPage();
-  for (const text of ["203.0.113.9", "Tried a database attack on /item", "Took the fake secrets file", "600 fake customers", "Blocked for"]) {
+  for (const text of ["203.0.113.9", "from the Netherlands", "Example Hosting", "Tried a database attack on /item", "Took the fake secrets file", "600 fake customers", "Blocked for"]) {
     assert.ok(page.includes(text), text);
   }
 });

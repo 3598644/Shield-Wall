@@ -33,9 +33,9 @@ export function shieldOf(site: string, mark: Mark = null): string {
   const rivets = Array.from({ length: 8 }, (_, i) => `M${point(46, i * 45 + 22.5)}h.01`).join("");
   const badge =
     mark === "trouble"
-      ? '<circle cx="80" cy="20" r="17" fill="#b3261e" stroke="#fff" stroke-width="4"/><path d="M80 11v11m0 6.5v.01" stroke="#fff" stroke-width="5" stroke-linecap="round"/>'
+      ? '<circle cx="20" cy="20" r="17" fill="#b3261e" stroke="#fff" stroke-width="4"/><path d="M20 11v11m0 6.5v.01" stroke="#fff" stroke-width="5" stroke-linecap="round"/>'
       : mark === "locked"
-        ? '<circle cx="80" cy="20" r="17" fill="#1c2422" stroke="#fff" stroke-width="4"/><path d="M76 19v-3.500a4 4 0 0 1 8 0v3.5" fill="none" stroke="#fff" stroke-width="2.6"/><rect x="73" y="18.5" width="14" height="10.5" rx="2" fill="#fff"/>'
+        ? '<circle cx="20" cy="20" r="17" fill="#1c2422" stroke="#fff" stroke-width="4"/><path d="M16 19v-3.5a4 4 0 0 1 8 0v3.5" fill="none" stroke="#fff" stroke-width="2.6"/><rect x="13" y="18.5" width="14" height="10.5" rx="2" fill="#fff"/>'
         : "";
   return `<svg class="shield" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="${BONE}"/>${face(pieces, curl, paint)}<path d="M28 9v82M50 4v92M72 9v82" stroke="#000" stroke-opacity=".16"/><circle cx="50" cy="50" r="46" fill="none" stroke="#87939a" stroke-width="7"/><circle cx="50" cy="50" r="42" fill="none" stroke="#1c2422" stroke-opacity=".55" stroke-width="1.5"/><path d="${rivets}" stroke="#3b464b" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="50" r="13" fill="#6d7a81" stroke="#1c2422" stroke-opacity=".55" stroke-width="1.5"/><circle cx="46.5" cy="46" r="5.5" fill="#b4bfc4"/>${badge}</svg>`;
 }
