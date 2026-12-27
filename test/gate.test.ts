@@ -11,7 +11,7 @@ const misbehave = async ({ visit }: ReturnType<typeof wall>, from = THIEF) => {
 const never = () => Promise.reject(new Error("The memory was asked"));
 
 test("an ordinary visit goes straight to the site and waits for nothing", async () => {
-  const { visit, reached } = wall({ store: { enter: never, step: never, note: never, site: () => new Promise(() => {}) } });
+  const { visit, reached } = wall({ patience: 50, store: { enter: never, step: never, note: never, site: () => new Promise(() => {}) } });
   const response = await quietly(() => visit("/?utm_source=mail&q=it's+here"));
   assert.equal(await response.text(), "home");
   assert.deepEqual(reached, ["GET /?utm_source=mail&q=it%27s+here"]);
@@ -153,6 +153,46 @@ test("a site's own admin area is never covered, and signing in there works", asy
   assert.equal((await visit("/admin/nothing")).status, 404);
   assert.match(await (await visit("/internal/admin", { from: THIEF })).text(), /Staff sign in/);
   assert.deepEqual(report().intruders.map((i) => i.ip), [THIEF]);
+});
+
+test("a live feed the site really has at a decoy address isn't held up", async () => {
+  const feed = () => {
+    const start = (stream: ReadableStreamDefaultController) => stream.enqueue(new TextEncoder().encode("data: hello\n\n"));
+    return new Response(new ReadableStream({ start }), { headers: { "content-type": "text/event-stream" } });
+  };
+  const missing: [string, Site][] = [["says 'not found'", SMALL], ["answers every address", () => page("App")]];
+  for (const [how, rest] of missing) {
+    const { visit, settle } = wall({ site: (url, r) => (url.pathname === "/api/internal/live" ? feed() : rest(url, r)) });
+    await settle();
+    const response = await Promise.race([visit("/api/internal/live"), new Promise<null>((done) => setTimeout(done, 1000, null))]);
+    assert.ok(response, `A site that ${how}: the feed never arrived`);
+    const { value } = await response.body!.getReader().read();
+    assert.equal(new TextDecoder().decode(value), "data: hello\n\n", how);
+  }
+});
+
+test("a big upload to an address the site really has isn't kept in memory", async (t) => {
+  const size = 4_000_000;
+  let received = 0;
+  const site: Site = async (url, r) => {
+    if (url.pathname !== "/api/internal/upload") return SMALL(url, r);
+    for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) received += chunk.byteLength;
+    return page("Saved");
+  };
+  const { visit, settle } = wall({ site });
+  await settle();
+  const copies = t.mock.method(Request.prototype, "clone");
+  let sent = 0;
+  const pull = (stream: ReadableStreamDefaultController) => {
+    if (sent >= size) return stream.close();
+    sent += 100_000;
+    stream.enqueue(new Uint8Array(100_000));
+  };
+  const headers = { "content-type": "image/png", "content-length": String(size) };
+  const response = await visit("/api/internal/upload", { method: "POST", body: new ReadableStream({ pull }), headers, duplex: "half" } as RequestInit);
+  assert.equal(await response.text(), "Saved");
+  assert.equal(received, size);
+  assert.equal(copies.mock.callCount(), 0, "a second copy was kept");
 });
 
 test("a page added under a decoy address wins at once", async () => {
@@ -330,7 +370,7 @@ test("a flood of suspicious requests is turned away, while pages stay open", asy
 for (const [state, broken] of [["gives an error", never], ["never answers", () => new Promise<never>(() => {})]] as const) {
   test(`if the shield's memory ${state}, the site keeps working and the decoys stay hidden`, async () => {
     const store = { enter: broken, step: broken, note: broken, site: broken, refused: broken, learn: broken, saveChecks: broken };
-    const { visit, post } = wall({ store });
+    const { visit, post } = wall({ store, patience: 50 });
     await quietly(async () => {
       assert.equal((await visit("/")).status, 200);
       assert.equal((await post("/contact")).status, 200);

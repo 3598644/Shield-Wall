@@ -128,7 +128,7 @@ export function createGate<Ctx extends Context>(
   /** A decoy address: if the site has nothing there itself, show whatever the intruder has "earned" and write it down. */
   async function trap(trip: Trip, kind: DecoyKind, facts: Facts, mayAsk: boolean): Promise<Response> {
     const { request, url, host, visit, ask, store } = trip;
-    const copy = request.clone();
+    const copy = copyOf(request);
     let own: Response | null = null;
     if (kind !== "secrets" && mayAsk) {
       own = await ask(request);
@@ -248,6 +248,12 @@ export function createGate<Ctx extends Context>(
 
 function isSending(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method) || request.headers.get("upgrade")?.toLowerCase() === "websocket";
+}
+
+/** Kept so the trap can still read a typed login after the site has seen the request. A big upload would fill the memory. */
+function copyOf(request: Request): Request {
+  const length = Number(request.headers.get("content-length") ?? Infinity);
+  return length <= 8192 ? request.clone() : new Request(request.url, { method: request.method, headers: request.headers });
 }
 
 function toHttps(url: URL): Response {

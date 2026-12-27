@@ -1,0 +1,26 @@
+{
+  // One Worker that stands in front of all your sites.
+  // Your sites aren't listed here: add each one as a route in the Cloudflare dashboard
+  // (this Worker, Settings, Domains & Routes). Deploying leaves those routes alone.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shield-wall",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // The owner's page lives at the Worker's own workers.dev address.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Every deploy goes live on all your sites at once, so it only happens if the tests pass.
+  "build": { "command": "npm test" },
+  // Set in the dashboard: SHIELD_KEY opens your page, and SHIELD_ALERT_URL sends you alerts (optional).
+  "keep_vars": true,
+  // The shield's memory: one small database that lives next to the Worker.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShieldStore"] }],
+  // Forms and suspicious requests: at most 300 a minute from one address. Ordinary page views don't count.
+  "ratelimits": [{ "name": "SHIELD_LIMIT", "namespace_id": "8301", "simple": { "limit": 300, "period": 60 } }],
+  // Used by `npx wrangler preview`, which Cloudflare runs for branches other than main.
+  "previews": {
+    "ratelimits": [{ "name": "SHIELD_LIMIT", "namespace_id": "8302", "simple": { "limit": 300, "period": 60 } }]
+  },
+  // Errors show up under Logs in the dashboard. Visits aren't logged.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } }
+}

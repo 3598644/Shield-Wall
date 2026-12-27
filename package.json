@@ -10,7 +10,7 @@
     "test:real": "node --test test/real/*.test.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "drill": "node src/drill.mjs"
+    "drill": "node src/drill.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

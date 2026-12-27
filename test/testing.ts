@@ -45,10 +45,12 @@ interface Setup {
   env?: Partial<Env>;
   /** Replaces parts of the shield's memory, to see what happens when they break. */
   store?: Partial<Store>;
+  /** How long the shield waits for its memory. Long, so a slow computer can't fail a test. */
+  patience?: number;
 }
 
 /** The whole shield in front of a stand-in site, with an in-memory database and a clock we control. */
-export function wall({ site = SMALL, env = {}, store = {} }: Setup = {}) {
+export function wall({ site = SMALL, env = {}, store = {}, patience = 20_000 }: Setup = {}) {
   const clock = { now: 1_800_000_000_000 };
   const sql = memorySql();
   const keeper = new Keeper(new Ledger(sql, () => clock.now), "", async () => {});
@@ -62,7 +64,7 @@ export function wall({ site = SMALL, env = {}, store = {} }: Setup = {}) {
     },
     now: () => clock.now,
     delay: 0,
-    patience: 50,
+    patience,
     retryAfter: 0,
   });
 
@@ -80,8 +82,11 @@ export function wall({ site = SMALL, env = {}, store = {} }: Setup = {}) {
   }
 
   /** Sends a form the way a browser does. */
-  const post = (path: string, fields: Record<string, string> = { a: "1" }, init: RequestInit & { from?: string } = {}) =>
-    visit(path, { method: "POST", body: new URLSearchParams(fields), ...init });
+  const post = (path: string, fields: Record<string, string> = { a: "1" }, init: RequestInit & { from?: string } = {}) => {
+    const body = new URLSearchParams(fields);
+    const headers = { "content-length": String(body.toString().length), ...(init.headers as Record<string, string>) };
+    return visit(path, { method: "POST", body, ...init, headers });
+  };
 
   /** Opens the site once, so the first-visit check is out of the way. */
   const settle = async () => {

@@ -29,9 +29,14 @@ export async function learn(origin: string, ask: Ask): Promise<Facts | null> {
 export async function isAbsent(answer: Response, request: Request, blank: string | null, ask: Ask): Promise<boolean> {
   if (answer.status >= 500 && answer.status !== 501) return false;
   if (request.method !== "GET" && (answer.status === 405 || answer.status === 501)) return true;
-  const print = await fingerprint(await finalAnswer(answer, request, ask), new URL(request.url).pathname);
-  return print === null || print === blank;
+  const last = await finalAnswer(answer, request, ask);
+  if (isNotFound(last)) return true;
+  // Comparing means reading, and a live feed never ends.
+  if (blank === null || /^text\/event-stream\b/i.test(last.headers.get("content-type") ?? "")) return false;
+  return (await fingerprint(last, new URL(request.url).pathname)) === blank;
 }
+
+const isNotFound = ({ status }: Response) => status === 404 || status === 410;
 
 /** Some sites first send every address to the same one with a "/" added. What counts is what they say there. */
 async function finalAnswer(answer: Response, request: Request, ask: Ask): Promise<Response> {
@@ -47,7 +52,7 @@ async function finalAnswer(answer: Response, request: Request, ask: Ask): Promis
  * to the next. Null means a plain "not found".
  */
 async function fingerprint(answer: Response, path: string): Promise<string | null> {
-  if (answer.status === 404 || answer.status === 410) return null;
+  if (isNotFound(answer)) return null;
   const text = answer.headers.get("location") ?? (await readStart(answer.clone(), MOST_COMPARED)).text;
   const steady = text
     .replaceAll(encodeURIComponent(path), "")
