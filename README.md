@@ -22,7 +22,7 @@ One shield in front of all your websites. It blocks attackers, lets them "find" 
 
 You need a Cloudflare account with your site's domain on it. The free plan is enough. Your site itself doesn't change.
 
-1. **Put this repository on Cloudflare.** In the [dashboard](https://dash.cloudflare.com), open Workers & Pages and press Create application. Choose GitHub, then this repository. (Not yours? Fork it first.) Keep the name `shield-wall` and press Save and Deploy.
+1. **Put this repository on Cloudflare.** In the [dashboard](https://dash.cloudflare.com), open Workers & Pages and press Create application. Choose GitHub, then this repository. (Not yours? Fork it first.) Make sure the name is `shield-wall`, and press Save and Deploy.
 2. **Set your key.** Open the new Worker, then Settings. Under Variables and Secrets, add a secret named `SHIELD_KEY`. Make up any password with at least 16 characters, and press Deploy.
 3. **Add your site.** Still in Settings, under Domains & Routes, press Add, then Route. Pick your domain and type `example.com/*`. For the failure mode choose Fail open, then press Add route.
 4. **Open your site once.** Then open the Worker's own address, which ends in `workers.dev`, and sign in with your key. Your site's shield is there.
@@ -62,9 +62,17 @@ Once it's on Cloudflare, every push to `main` goes live on all your sites. Run t
 
 ```sh
 npm install
-npm test             # every part by itself
-npm run test:real    # the whole shield in Cloudflare's own runtime, in front of a small website
-npm run dev          # try the owner's page on this computer (put a SHIELD_KEY in .dev.vars)
+
+# Every part by itself
+npm test
+
+# The whole shield, in Cloudflare's own runtime
+npm run test:real
+
+# Try the owner's page on this computer
+npm run dev
 ```
+
+For `npm run dev`, first copy `.dev.vars.example` to `.dev.vars` and fill in a key.
 
 Start reading at `src/gate.ts`, which decides what happens to each request. `src/inspect.ts` recognises attacks, `src/decoys.ts` is the trap, `src/ledger.ts` is the memory, and `src/dashboard.ts` is the owner's page.
