@@ -129,7 +129,14 @@ function plain(text: string): string {
 }
 
 /** Every attack has one of these in it. Most values in a big request don't, and skipping those keeps it quick. */
-const WORTH_SEARCHING = /[^\w\s.,:@+-]|union|schema|cmdshell|dbms_|(?:out|dump)file|169\.254|100\.100|\.internal|java\.lang|__proto__|constructor/i;
+const WORTH_SEARCHING = new RegExp(
+  [
+    String.raw`[^\w\s.,:@+\-/!?)\]}]`,
+    String.raw`\.\./|/(?:etc|proc)/|(?:php|expect|file|gopher|dict)://|//(?:2852039166|0xa9fea9fe)`,
+    String.raw`union|schema|cmdshell|dbms_|(?:out|dump)file|169\.254|100\.100|\.internal|java\.lang|__proto__|constructor`,
+  ].join("|"),
+  "i",
+);
 
 /** Names the attack found in some text, or null if it looks ordinary. */
 export function attackIn(text: string): string | null {
