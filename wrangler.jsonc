@@ -6,6 +6,8 @@
   "name": "shield-wall",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  // Requests this Worker sends on go to the site behind it, never back to itself.
+  "compatibility_flags": ["global_fetch_private_origin"],
   // The owner's page lives at the Worker's own workers.dev address.
   "workers_dev": true,
   "preview_urls": false,

@@ -307,6 +307,19 @@ test("signing in properly, or using a busy page, never counts as guessing", asyn
   }
 });
 
+test("ordinary visits and forms cost no storage, which is limited on the free plan", async () => {
+  const { visit, post, settle, sql } = wall();
+  await settle();
+  const changes = () => Number(sql("select total_changes() as n")[0].n);
+  const before = changes();
+  for (let i = 0; i < 50; i++) {
+    await visit("/", { from: `192.0.2.${i}` });
+    await visit("/no-such-page", { from: `192.0.2.${i}` });
+    await post("/contact", undefined, { from: `192.0.2.${i}` });
+  }
+  assert.equal(changes(), before);
+});
+
 test("a locked site can be read, but nothing can be sent to it", async () => {
   const { visit, post, settle, keeper, reached } = wall();
   await settle();

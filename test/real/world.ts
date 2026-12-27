@@ -2,7 +2,7 @@
 // Worker in it, and an ordinary website behind it.
 
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type RequestListener, type Server } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,12 +51,17 @@ function build(folder: string): void {
   });
 }
 
+const { compatibility_date: date, compatibility_flags: flags } = JSON.parse(
+  readFileSync(join(ROOT, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""),
+) as { compatibility_date: string; compatibility_flags: string[] };
+
 const settings = (sitePort: number, port: number) => `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "shield", worker = (
       modules = [(name = "index.js", esModule = embed "index.js")],
-      compatibilityDate = "2026-12-01",
+      compatibilityDate = "${date}",
+      compatibilityFlags = ${JSON.stringify(flags)},
       bindings = [(name = "SHIELD_KEY", text = "${KEY}")],
       durableObjectNamespaces = [(className = "ShieldStore", uniqueKey = "shield", enableSql = true)],
       durableObjectStorage = (localDisk = "memory"),
