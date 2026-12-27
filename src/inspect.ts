@@ -164,43 +164,85 @@ export function attackInHeaders(headers: Headers): string | null {
 }
 
 const MOST_SEARCHED = 65_536;
+const FORM = /^\s*(?:application\/x-www-form-urlencoded|multipart\/form-data)\b/i;
+const DATA = /^\s*(?:application|text)\/(?:(?:[\w.-]+\+)?(?:json|xml)|plain)\b/i;
+const LIKE_JSON = /^\s*(?:$|[{["])/;
+/** Alphabets that hide what a text says. No browser sends these, but some sites read them. */
+const ODD_ALPHABET = /charset\s*=\s*["']?\s*(?:utf-?(?:7|16|32)|ucs-?[24]|ibm|cp-?(?:037|273|500|1026|1047)|(?:x-)?ebcdic)/i;
 
-/** Searches a form or JSON request, unless it's a big one. The request itself can still be read afterwards. */
+/** Searches a form or other data, unless there's a lot of it. The request itself can still be read afterwards. */
 export async function attackInBody(request: Request): Promise<string | null> {
+  if (!request.body || Number(request.headers.get("content-length")) > MOST_SEARCHED) return null;
   const type = request.headers.get("content-type") ?? "";
-  const isForm = /^(?:application\/x-www-form-urlencoded|multipart\/form-data)\b/i.test(type);
-  // Some programs send JSON as plain text, and some sites read it all the same.
-  const isData = /^(?:application\/(?:[\w.-]+\+)?json|text\/plain)\b/i.test(type);
-  if (!request.body || !(isForm || isData)) return null;
-  if (Number(request.headers.get("content-length")) > MOST_SEARCHED) return null;
-  const text = await readText(request.clone(), MOST_SEARCHED);
-  if (!text) return null;
+  const isText = FORM.test(type) || DATA.test(type);
+  if (isText && ODD_ALPHABET.test(type)) return "hidden attack";
+  const copy = request.clone();
+  let data: string | null;
   try {
-    for (const piece of isForm ? await fieldsIn(text, type) : valuesIn(text)) {
-      const found = attackIn(piece);
-      if (found) return found;
-    }
+    // Many sites read whatever they get as JSON, even if it claims to be a picture.
+    data = await readText(unpack(copy), MOST_SEARCHED, isText ? undefined : LIKE_JSON);
   } catch {
-    // Broken data. The site will refuse it itself.
+    // A site that's less strict might still manage to unpack it.
+    copy.body?.cancel().catch(() => {});
+    return isText ? "hidden attack" : null;
+  }
+  if (!data) return null;
+  for (const text of await textsIn(data, type)) {
+    const found = attackIn(text);
+    if (found) return found;
   }
   return null;
 }
 
-async function fieldsIn(form: string, type: string): Promise<string[]> {
-  const fields = await new Response(form, { headers: { "content-type": type } }).formData();
-  return [...fields].flat().filter((piece) => typeof piece === "string");
+/** Undoes the packing some programs use to save space. Throws if it's a kind this can't undo. */
+function unpack(source: Request): Request | Response {
+  const packing = source.headers.get("content-encoding")?.trim().toLowerCase().replace("x-gzip", "gzip") || "identity";
+  if (packing === "identity" || !source.body) return source;
+  return new Response(source.body.pipeThrough(new DecompressionStream(packing as CompressionFormat)));
 }
 
-function valuesIn(json: string): string[] {
-  const pieces: string[] = [];
-  JSON.parse(json, (key, value: unknown) => {
-    pieces.push(key);
-    if (typeof value === "string") pieces.push(value);
-    // {"password":{"$ne":""}} is written like the form field password[$ne].
-    else if (value && typeof value === "object") pieces.push(...Object.keys(value).filter((k) => k.startsWith("$")).map((k) => `${key}[${k}]`));
-    return value;
-  });
-  return pieces;
+/** Every text in the data, read in each way a site might read it. */
+async function textsIn(data: string, type: string): Promise<Set<string>> {
+  const texts = new Set<string>();
+  const isForm = FORM.test(type);
+  try {
+    JSON.parse(data);
+    addJsonTexts(data, texts);
+  } catch {
+    // Not JSON.
+  }
+  try {
+    const fields = isForm ? await new Response(data, { headers: { "content-type": type } }).formData() : [];
+    for (const piece of [...fields].flat()) if (typeof piece === "string") texts.add(piece);
+  } catch {
+    // Not a proper form.
+  }
+  // Plain text, or so broken that only a careless site would read it. Files are left alone.
+  if (texts.size === 0 && (isForm || !/[\0\uFFFD]/.test(data))) {
+    for (const text of [data, ...(isForm ? data.split(/\r?\n/) : [data.replaceAll("+", " ")])]) texts.add(text);
+  }
+  return texts;
+}
+
+/**
+ * Takes the texts straight from the letters. Going through the finished data would miss a name that's in
+ * there twice, and could be made to fail with thousands of brackets.
+ */
+function addJsonTexts(json: string, texts: Set<string>): void {
+  const parents: string[] = [];
+  let name = "";
+  for (const [part, written, isName] of json.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"(\s*:)?|[{}]/g)) {
+    if (part === "{") parents.push(name);
+    else if (part === "}") parents.pop();
+    else {
+      const text = written.includes("\\") ? (JSON.parse(`"${written}"`) as string) : written;
+      texts.add(text);
+      if (!isName) continue;
+      name = text;
+      // {"password":{"$ne":""}} is written like the form field password[$ne].
+      if (name.startsWith("$")) texts.add(`${parents.at(-1)}[${name}]`);
+    }
+  }
 }
 
 const TOOLS =
@@ -216,14 +258,14 @@ export function visitorKind(userAgent: string, isAgent: boolean): "AI agent" | "
   return /^mozilla\//i.test(userAgent) && !/bot|crawl|spider|headless/i.test(userAgent) ? "Browser" : "Script";
 }
 
-/** Reads a body as text, or returns null as soon as it passes `max` bytes. */
-export async function readText(source: Request | Response, max: number): Promise<string | null> {
-  const { text, cut } = await readStart(source, max);
+/** Reads a body as text, or returns null as soon as it passes `max` bytes or doesn't start as `wanted`. */
+export async function readText(source: Request | Response, max: number, wanted?: RegExp): Promise<string | null> {
+  const { text, cut } = await readStart(source, max, wanted);
   return cut ? null : text;
 }
 
 /** Reads the first `max` bytes of a body as text. `cut` is true if there was more. */
-export async function readStart(source: Request | Response, max: number): Promise<{ text: string; cut: boolean }> {
+export async function readStart(source: Request | Response, max: number, wanted?: RegExp): Promise<{ text: string; cut: boolean }> {
   if (!source.body) return { text: "", cut: false };
   const reader = source.body.getReader();
   const decoder = new TextDecoder();
@@ -234,7 +276,7 @@ export async function readStart(source: Request | Response, max: number): Promis
     if (done) return { text: text + decoder.decode(), cut: false };
     text += decoder.decode(value.subarray(0, left), { stream: true });
     left -= value.byteLength;
-    if (left < 0) {
+    if (left < 0 || wanted?.test(text) === false) {
       reader.cancel().catch(() => {});
       return { text, cut: true };
     }

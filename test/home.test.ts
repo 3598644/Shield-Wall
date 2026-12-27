@@ -48,6 +48,12 @@ test("the right key opens the page; a wrong one does not", async () => {
   assert.match(await open(), /shop\.example/);
 });
 
+test("the page comes ready-made from the memory, because a visit on the free plan may not compute long enough", async () => {
+  const { visit } = wall({ env: { SHIELD_KEY: KEY }, store: { page: async () => "<p>ready-made</p>" } });
+  const response = await visit(HOME, { headers: { cookie: `__Host-shield=${"a".repeat(64)}` } });
+  assert.equal(await response.text(), "<p>ready-made</p>");
+});
+
 test("the sign-in cookie can't be read by scripts or used from other sites' forms, but survives a tap on an alert", async () => {
   const { signIn } = await setup();
   assert.match((await signIn()).headers.get("set-cookie")!, /^__Host-shield=[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/);
@@ -177,7 +183,7 @@ test("trouble in one site doesn't hide the page for the others", async () => {
 
 test("if the shield's memory is down, the page says so", async () => {
   const down = () => Promise.reject(new Error("down"));
-  const { visit } = wall({ env: { SHIELD_KEY: KEY }, store: { owner: down } });
+  const { visit } = wall({ env: { SHIELD_KEY: KEY }, store: { page: down } });
   const response = await quietly(() => visit(HOME, { headers: { cookie: `__Host-shield=${"0".repeat(64)}` } }));
   assert.equal(response.status, 503);
   assert.match(await response.text(), /Your sites are still up/);

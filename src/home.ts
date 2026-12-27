@@ -1,7 +1,7 @@
 // The owner's page, at the Worker's own workers.dev address. Nothing on the
 // protected sites points here.
 
-import { renderDashboard, renderDown, renderNoKey, renderSignIn } from "./dashboard.ts";
+import { renderDown, renderNoKey, renderSignIn } from "./dashboard.ts";
 import { type Context, type Env, visitOf } from "./gate.ts";
 import { readText } from "./inspect.ts";
 import type { OwnerAction } from "./keeper.ts";
@@ -11,7 +11,8 @@ import type { Ask } from "./site.ts";
 /** What the owner's page needs from the shield's memory. */
 export interface HomeStore {
   signIn(visit: Visit, correct: boolean, home: string): Promise<string | null>;
-  owner(token: string, ip: string, action?: OwnerAction): Promise<Report | null>;
+  page(token: string, ip: string): Promise<string | null>;
+  owner(token: string, ip: string, action: OwnerAction): Promise<Report | null>;
 }
 
 const SHORTEST_KEY = 16;
@@ -33,8 +34,7 @@ export function createHome<Ctx extends Context>(
     const visit = visitOf(request);
     const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-shield=([0-9a-f]{64})(?:;|$)/)?.[1] ?? "";
     if (request.method !== "POST") {
-      const report = token ? await store.owner(token, visit.ip) : null;
-      return page(report ? renderDashboard(report) : renderSignIn(false));
+      return page((token && (await store.page(token, visit.ip))) || renderSignIn(false));
     }
 
     if (request.headers.get("origin") !== url.origin) return page("<!doctype html><title>Refused</title>Refused", 403);

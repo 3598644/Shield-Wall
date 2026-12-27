@@ -59,7 +59,10 @@ export class ShieldStore extends DurableObject<Env> implements Store, HomeStore 
   signIn(visit: Visit, correct: boolean, home: string) {
     return this.keeper.signIn(visit, correct, home);
   }
-  owner(token: string, ip: string, action?: OwnerAction) {
+  page(token: string, ip: string) {
+    return this.keeper.page(token, ip);
+  }
+  owner(token: string, ip: string, action: OwnerAction) {
     return this.keeper.owner(token, ip, action);
   }
 }

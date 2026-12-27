@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { attackIn, attackInAddress, attackInBody, clientAddress, isHackingTool, readText, visitorKind } from "../src/inspect.ts";
 import { ATTACKS, PAGES, WRITING } from "./texts.ts";
 
 const from = (ip: string) => clientAddress(new Headers({ "cf-connecting-ip": ip }));
 const address = (rest: string) => attackInAddress(new URL(`https://example.com${rest}`));
-const send = (type: string, body: string) =>
-  new Request("https://example.com/form", { method: "POST", headers: { "content-type": type }, body });
+const send = (type: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
+  new Request("https://example.com/form", { method: "POST", headers: { "content-type": type, ...headers }, body });
 
 test("an IPv4 visitor is known by their address", () => {
   assert.equal(from("203.0.113.9"), "203.0.113.9");
@@ -91,9 +92,56 @@ test("a form with files in it is searched too, but not the files", async () => {
   assert.equal((await ordinary.formData()).get("note"), "hello");
 });
 
-test("data sent under another name is searched all the same", async () => {
-  assert.equal(await attackInBody(send("text/plain", `{"id":"' or 1=1"}`)), "database attack");
+test("data sent under another name is searched all the same, because many sites read it anyway", async () => {
+  for (const type of ["text/plain", "image/png", "application/x-www-form-urlencoded", "application/octet-stream", ""]) {
+    assert.equal(await attackInBody(send(type, ` {"id":"' or 1=1"}`)), "database attack", type);
+    assert.equal(await attackInBody(send(type, `{"note":"I'd like 1 or 2"}`)), null, type);
+  }
+  assert.equal(await attackInBody(send("text/plain", "user=admin'+or+1=1--+&pass=x")), "database attack");
+  assert.equal(await attackInBody(send("text/xml", `<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/hosts">]><a>&x;</a>`)), "file attack");
   assert.equal(await attackInBody(send("text/plain;charset=UTF-8", "I'd like 1 or 2")), null);
+});
+
+test("an attack can't hide in the way the data is written", async () => {
+  const deep = 20_000;
+  const tricks: Record<string, Request> = {
+    "far too many brackets": send("application/json", `{"a":${"[".repeat(deep)}${"]".repeat(deep)},"id":"' or 1=1"}`),
+    "the same name twice": send("application/json", `{"id":"' or 1=1","id":"7"}`),
+    "a comma too many": send("application/json", `{"id":"' or 1=1",}`),
+    "a form that never ends": send("multipart/form-data; boundary=x", `--x\r\ncontent-disposition: form-data; name="id"\r\n\r\n' or 1=1\r\n`),
+    "a form that never ends, and an attack that does": send("multipart/form-data; boundary=x", `--x\r\ncontent-disposition: form-data; name="user"\r\n\r\nadmin'--\r\n`),
+    "data and form at once": send("application/x-www-form-urlencoded", `["x=1&user='+or+1=1--+&y="]`),
+  };
+  for (const [how, request] of Object.entries(tricks)) assert.equal(await attackInBody(request), "database attack", how);
+});
+
+test("packed data is unpacked first", async () => {
+  const json = (id: string) => JSON.stringify({ id });
+  const packed = (how: string, body: Uint8Array) => send("application/json", new Uint8Array(body), { "content-encoding": how });
+  for (const [how, pack] of [["gzip", gzipSync], ["deflate", deflateSync]] as const) {
+    assert.equal(await attackInBody(packed(how, pack(json("' or 1=1")))), "database attack", how);
+    const ordinary = packed(how, pack(json("7")));
+    assert.equal(await attackInBody(ordinary), null, how);
+    assert.equal((await ordinary.arrayBuffer()).byteLength, pack(json("7")).byteLength, "and still goes on packed");
+  }
+});
+
+test("a form or data that can't be read, but a site might, is refused", async () => {
+  const junk = new Uint8Array([...gzipSync(`{"id":"7"}`), 0]);
+  assert.equal(await attackInBody(send("application/json", junk, { "content-encoding": "gzip" })), "hidden attack");
+  assert.equal(await attackInBody(send("application/json", new Uint8Array(brotliCompressSync("{}")), { "content-encoding": "br" })), "hidden attack");
+  for (const type of ["application/json; charset=utf-16", "application/x-www-form-urlencoded;charset=IBM037", `text/plain; charset="utf-7"`]) {
+    assert.equal(await attackInBody(send(type, "x")), "hidden attack", type);
+  }
+  for (const type of ["application/json; charset=utf-8", "application/x-www-form-urlencoded; charset=windows-1252", "text/plain; charset=Shift_JIS"]) {
+    assert.equal(await attackInBody(send(type, "x")), null, type);
+  }
+});
+
+test("pictures and other files are none of its business, packed or not", async () => {
+  const noise = Uint8Array.from({ length: 5_000 }, (_, i) => (i * 7919) % 256);
+  for (const type of ["image/png", "application/octet-stream", "text/plain"]) assert.equal(await attackInBody(send(type, noise)), null, type);
+  assert.equal(await attackInBody(send("application/x-protobuf", noise, { "content-encoding": "br" })), null);
 });
 
 test("a login that asks for 'any password but this one' is an attack, a price filter isn't", async () => {
@@ -109,7 +157,7 @@ test("padding an attack doesn't hide it", async () => {
 
 test("big uploads and broken data are left alone", async () => {
   assert.equal(await attackInBody(send("application/octet-stream", "' or 1=1")), null);
-  assert.equal(await attackInBody(send("multipart/form-data; boundary=x", "' or 1=1")), null);
+  assert.equal(await attackInBody(send("multipart/form-data; boundary=x", "hello")), null);
   assert.equal(await attackInBody(send("application/json", JSON.stringify("x".repeat(200_000) + "' or 1=1"))), null);
   assert.equal(await attackInBody(send("application/json", "{broken")), null);
   assert.equal(await attackInBody(new Request("https://example.com/", { method: "DELETE" })), null);

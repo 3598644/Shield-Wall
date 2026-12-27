@@ -2,6 +2,7 @@
 // the buttons on their page. Lives in one Durable Object (see index.ts).
 
 import { keyIn } from "./checks.ts";
+import { renderDashboard } from "./dashboard.ts";
 import type { Act } from "./decoys.ts";
 import { readStart } from "./inspect.ts";
 import type { CheckResult, Entry, Facts, Ledger, Report, SiteState, Visit } from "./ledger.ts";
@@ -86,6 +87,12 @@ export class Keeper {
     await this.ledger.forgive(ip);
     if (action) await this.act(token, action);
     return this.ledger.report();
+  }
+
+  /** The owner's page, or null if not signed in. Put together here because it's too much work for one visit. */
+  async page(token: string, ip: string): Promise<string | null> {
+    const report = await this.owner(token, ip);
+    return report && renderDashboard(report);
   }
 
   private async act(token: string, action: OwnerAction): Promise<void> {
