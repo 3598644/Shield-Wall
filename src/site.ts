@@ -1,7 +1,7 @@
 // The real site behind the shield: asks it things, and works out from its answers
 // whether an address is in use. A decoy only ever appears where the site has nothing.
 
-import { readText } from "./inspect.ts";
+import { readStart } from "./inspect.ts";
 import { sha256, type Facts } from "./ledger.ts";
 import { ADMIN, SPARE_ADMIN } from "./paths.ts";
 
@@ -48,7 +48,7 @@ async function finalAnswer(answer: Response, request: Request, ask: Ask): Promis
  */
 async function fingerprint(answer: Response, path: string): Promise<string | null> {
   if (answer.status === 404 || answer.status === 410) return null;
-  const text = answer.headers.get("location") ?? (await readText(answer.clone(), MOST_COMPARED)) ?? "long";
+  const text = answer.headers.get("location") ?? (await readStart(answer.clone(), MOST_COMPARED)).text;
   const steady = text
     .replaceAll(encodeURIComponent(path), "")
     .replaceAll(path, "")

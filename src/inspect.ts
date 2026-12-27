@@ -137,19 +137,25 @@ export function visitorKind(userAgent: string, isAgent: boolean): "AI agent" | "
 
 /** Reads a body as text, or returns null as soon as it passes `max` bytes. */
 export async function readText(source: Request | Response, max: number): Promise<string | null> {
-  if (!source.body) return "";
+  const { text, cut } = await readStart(source, max);
+  return cut ? null : text;
+}
+
+/** Reads the first `max` bytes of a body as text. `cut` is true if there was more. */
+export async function readStart(source: Request | Response, max: number): Promise<{ text: string; cut: boolean }> {
+  if (!source.body) return { text: "", cut: false };
   const reader = source.body.getReader();
   const decoder = new TextDecoder();
-  let size = 0;
+  let left = max;
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > max) {
+    if (done) return { text: text + decoder.decode(), cut: false };
+    text += decoder.decode(value.subarray(0, left), { stream: true });
+    left -= value.byteLength;
+    if (left < 0) {
       reader.cancel().catch(() => {});
-      return null;
+      return { text, cut: true };
     }
-    text += decoder.decode(value, { stream: true });
   }
 }

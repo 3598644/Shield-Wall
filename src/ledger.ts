@@ -271,6 +271,11 @@ export class Ledger {
     this.changeSite(host, { alone });
   }
 
+  /** Makes the next visit run the regular check. */
+  checkSoon(host: string): void {
+    this.changeSite(host, { checkedAt: 0 });
+  }
+
   forget(host: string): void {
     this.sql("delete from sites where host = ?", host);
   }
@@ -340,6 +345,14 @@ export class Ledger {
           })),
       })),
     };
+  }
+
+  /** The address of the owner's page, for links in alerts. Known once the owner has signed in. */
+  get home(): string | null {
+    return this.read("home");
+  }
+  set home(address: string) {
+    this.write("home", address);
   }
 
   /** Limits alerts to a handful an hour, so an attack can't flood the owner's phone. */
