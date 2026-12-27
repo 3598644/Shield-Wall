@@ -5,6 +5,7 @@ import { keyIn } from "./checks.ts";
 import type { Act } from "./decoys.ts";
 import { readStart } from "./inspect.ts";
 import type { CheckResult, Entry, Facts, Ledger, Report, SiteState, Visit } from "./ledger.ts";
+import { NAME } from "./name.ts";
 import type { Signal } from "./rules.ts";
 
 export type OwnerAction =
@@ -75,7 +76,7 @@ export class Keeper {
   async signIn(visit: Visit, correct: boolean, home: string): Promise<string | null> {
     const { session, lockedOut } = await this.ledger.signIn(visit, correct);
     if (session) this.ledger.home = home;
-    if (lockedOut) this.tellOwner("", "Someone tried 10 wrong keys on your Shield Wall page. They're locked out of it for an hour.");
+    if (lockedOut) this.tellOwner("", `Someone tried 10 wrong keys on your ${NAME} page. They're locked out of it for an hour.`);
     return session;
   }
 

@@ -41,7 +41,7 @@ export interface Store {
   findKey(code: ReadableStream): Promise<string | null>;
 }
 
-interface Options {
+export interface GateOptions {
   /** Sends a request to the real site. On a route, fetch() goes past this Worker to whatever is behind it. */
   ask?: Ask;
   now?: () => number;
@@ -74,7 +74,7 @@ const SIGN_IN = /(?:^|[/_-])(?:log-?in|sign-?in|authenticate|xmlrpc)(?:[/.]|$)/i
 
 export function createGate<Ctx extends Context>(
   getStore: (ctx: Ctx) => Store,
-  { ask: reach = (request) => fetch(request), now = Date.now, delay = 1200, patience = 2000, retryAfter = 5000 }: Options = {},
+  { ask: reach = (request) => fetch(request), now = Date.now, delay = 1200, patience = 2000, retryAfter = 5000 }: GateOptions = {},
 ) {
   /** When each site last reported for duty. Saves asking the memory on every visit. */
   const met = new Map<string, number>();

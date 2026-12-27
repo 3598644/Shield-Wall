@@ -1,9 +1,13 @@
 // Shared by the tests.
 
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { createGate, type Env, type Store } from "../src/gate.ts";
+import type { Env, Store as GateStore } from "../src/gate.ts";
+import type { HomeStore } from "../src/home.ts";
 import { Keeper } from "../src/keeper.ts";
 import { Ledger, type Sql } from "../src/ledger.ts";
+import { createShield } from "../src/shield.ts";
+
+type Store = GateStore & HomeStore;
 
 /** A real database that lives in memory. */
 export function memorySql(): Sql {
@@ -50,7 +54,7 @@ export function wall({ site = SMALL, env = {}, store = {} }: Setup = {}) {
   const keeper = new Keeper(new Ledger(sql, () => clock.now), "", async () => {});
   /** Every request that got through to the real site, in order. */
   const reached: string[] = [];
-  const gate = createGate(() => withParts(keeper, store), {
+  const shield = createShield(() => withParts(keeper, store), {
     ask: async (request) => {
       const url = new URL(request.url);
       reached.push(`${request.method} ${url.pathname}${url.search}`);
@@ -70,7 +74,7 @@ export function wall({ site = SMALL, env = {}, store = {} }: Setup = {}) {
     if (!headers.has("user-agent")) headers.set("user-agent", PHONE);
     const pending: Promise<unknown>[] = [];
     const request = new Request(new URL(path, SHOP), { redirect: "manual", ...rest, headers });
-    const response = await gate(request, env, { waitUntil: (work) => void pending.push(work) });
+    const response = await shield(request, env, { waitUntil: (work) => void pending.push(work) });
     await Promise.all(pending);
     return response;
   }
