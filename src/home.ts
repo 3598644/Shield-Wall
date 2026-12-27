@@ -17,7 +17,7 @@ export interface HomeStore {
 const SHORTEST_KEY = 16;
 const SESSION_LENGTH = 30 * 24 * 60 * 60;
 
-export const isHome = (hostname: string) => /(?:^|\.)workers\.dev$|^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
+export const isHome = (hostname: string) => /(?:^|\.)workers\.dev\.?$|^(?:localhost|127\.0\.0\.1|\[::1\])$/.test(hostname);
 
 export function createHome<Ctx extends Context>(
   getStore: (ctx: Ctx) => HomeStore,

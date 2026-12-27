@@ -1,10 +1,15 @@
 // Looks at a single request: who sent it, and does it look like an attack?
 // Everything here must be sure of itself, because a match gets the request refused.
 
+/** Every program that runs on Cloudflare itself calls from this one address. */
+const SHARED_ADDRESS = "2a06:98c0:3600::103";
+
 /** The visitor's address. IPv6 is cut to the /64 network one home or phone gets. */
 export function clientAddress(headers: Headers): string {
   const ip = headers.get("cf-connecting-ip")?.trim().toLowerCase();
   if (!ip) return "unknown";
+  const program = ip === SHARED_ADDRESS && headers.get("cf-worker");
+  if (program) return `${program} (runs on Cloudflare)`;
   const v4 = ip.match(/^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/);
   if (v4) return v4[1];
   const [head, tail] = ip.split("::");
@@ -97,8 +102,15 @@ const ATTACKS: [string, RegExp[]][] = [
 /** No address needs script code in it. A form might, such as a page editor. */
 const ADDRESS_ONLY = /<\s*script\b|<[a-z][^]{0,200}[\s/"']on[a-z]{3,20}\s*=/i;
 
-/** Undoes %-codes. A broken one doesn't spoil the rest. */
+/** Undoes %-codes, even if they were put on several times. */
 export function decode(text: string): string {
+  let plain = text;
+  for (let i = 0; i < 4 && /%[0-9a-f]{2}/i.test(plain); i++) plain = decodeOnce(plain);
+  return plain;
+}
+
+/** A broken code doesn't spoil the rest. */
+function decodeOnce(text: string): string {
   return text.replace(/(?:%[0-9a-f]{2})+/gi, (codes) => {
     try {
       return decodeURIComponent(codes);
@@ -110,7 +122,7 @@ export function decode(text: string): string {
 
 /** Strips what attackers hide behind: extra codes, look-alike letters, and notes used as spaces. */
 function plain(text: string): string {
-  return decode(decode(text))
+  return decode(text)
     .normalize("NFKC")
     .replace(/\/\*!\d{0,6}([^*]{0,100})\*\//g, " $1 ")
     .replace(/\/\*[^*]{0,100}\*\/|(?:--|#)[^\n]{0,100}\n/g, " ");
@@ -133,6 +145,22 @@ export function attackInAddress(url: URL): string | null {
     if (found) return found;
   }
   return null;
+}
+
+/** For programs that write every visit into a log, or show it on an admin page. */
+const HEADER_ATTACKS: [string, RegExp][] = [
+  ["command attack", /\$\{[^{}]{0,40}(?:jndi|lower|upper|env|sys|java|ctx)\s*:|\$\{::-|\(\)\s*\{\s*:;/i],
+  ["script attack", ADDRESS_ONLY],
+];
+
+/** These only mean something inside a server. From outside, they're an attempt to skip its sign-in. */
+const INSIDE_ONLY = ["x-original-url", "x-rewrite-url", "x-middleware-subrequest"];
+
+/** Kept narrow, because a mistake here would lock someone out of every page. That's also why cookies are skipped. */
+export function attackInHeaders(headers: Headers): string | null {
+  if (INSIDE_ONLY.some((name) => headers.has(name)) && headers.get("user-agent") !== "Next.js Middleware") return "sign-in bypass";
+  const text = [...headers].map(([name, value]) => (name === "cookie" ? "" : value)).join("\n");
+  return HEADER_ATTACKS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
 }
 
 const MOST_SEARCHED = 65_536;

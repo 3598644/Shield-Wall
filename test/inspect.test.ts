@@ -19,6 +19,13 @@ test("an IPv6 visitor is known by their network, so changing the last half doesn
   assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
 });
 
+test("programs that run on Cloudflare share one address, so they're known by the site they belong to", () => {
+  const worker = (site: string) => clientAddress(new Headers({ "cf-connecting-ip": "2a06:98c0:3600::103", "cf-worker": site }));
+  assert.notEqual(worker("evil.example"), worker("payments.example"));
+  assert.match(worker("evil.example"), /evil\.example/);
+  assert.equal(from("2a06:98c0:3600::103"), "2a06:98c0:3600:0::/64");
+});
+
 test("a request with no address is still handled", () => {
   assert.equal(clientAddress(new Headers()), "unknown");
 });

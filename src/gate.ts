@@ -9,7 +9,7 @@
 import { checkSite } from "./checks.ts";
 import { plan, render, type Act, type DecoyKind } from "./decoys.ts";
 import { peopleOf } from "./fakes.ts";
-import { attackInAddress, attackInBody, clientAddress, isHackingTool } from "./inspect.ts";
+import { attackInAddress, attackInBody, attackInHeaders, clientAddress, isHackingTool } from "./inspect.ts";
 import type { CheckResult, Entry, Facts, SiteState, Visit } from "./ledger.ts";
 import { ADMIN, isAlone, kindOf, SPARE_ADMIN } from "./paths.ts";
 import { refuse, type Refusal } from "./refusal.ts";
@@ -69,6 +69,8 @@ interface Trip {
 }
 
 const MEET_EVERY = 5 * 60_000;
+/** How many sites one copy of the Worker keeps in mind. */
+const MOST_IN_MIND = 200;
 const UNKNOWN: Facts = { admin: SPARE_ADMIN, blank: null };
 const SIGN_IN = /(?:^|[/_-])(?:log-?in|sign-?in|authenticate|xmlrpc)(?:[/.]|$)/i;
 
@@ -78,49 +80,58 @@ export function createGate<Ctx extends Context>(
 ) {
   /** When each site last reported for duty. Saves asking the memory on every visit. */
   const met = new Map<string, number>();
+  /** Each site's addresses to leave alone, as last heard. For when the memory can't be asked. */
+  const alone = new Map<string, string[]>();
 
   async function handle(trip: Trip): Promise<Response> {
     const { request, url, host, path, secure, sending, visit, ask, store } = trip;
-    if (/^\/(?:\.well-known|cdn-cgi)\//.test(path)) return ask(request);
-
     const tool = isHackingTool(visit.agent);
-    let attack = attackInAddress(url);
+    let attack = attackInAddress(url) ?? attackInHeaders(request.headers);
     const tripwire = kindOf(path, ADMIN) ?? kindOf(path, SPARE_ADMIN);
+    // Other services rely on these. One of them issues the site's certificate.
+    if (!attack && !tripwire && /^\/(?:\.well-known|cdn-cgi)\//.test(path)) return ask(request);
     if (secure && !sending && !tool && !attack && !tripwire && path !== "/robots.txt") {
       meet(trip);
       return protect(await ask(request), secure);
     }
 
-    if (await isFlood(trip)) return refuse(request, "too_fast");
+    if ((await isFlood(trip)) && !isAlone(path, alone.get(host) ?? [])) return refuse(request, "too_fast");
     const { entry, site } = await soon(store.enter(visit.ip, host, path, secure)).catch((error: unknown) => {
       console.error("The shield's memory did not answer:", error);
-      return { entry: "ok" as Entry, site: { secure: false, alone: [], facts: null, checkDue: false } as SiteState };
+      return { entry: "ok" as Entry, site: { secure: false, alone: alone.get(host) ?? [], facts: null, checkDue: false } as SiteState };
     });
+    keepInMind(alone, host, site.alone);
     if (site.checkDue) trip.ctx.waitUntil(check(trip));
     if (isAlone(path, site.alone)) return ask(request);
     if (!secure && !sending && site.secure) return toHttps(url);
 
     const facts = site.facts ?? (tripwire || path === "/robots.txt" ? await learnNow(trip) : UNKNOWN);
-    if (path === "/robots.txt" && request.method === "GET") return robots(await ask(request), facts.admin);
+    if (path === "/robots.txt" && request.method === "GET" && !attack) return robots(await ask(request), facts.admin);
 
     if (sending && entry === "ok") attack ??= await attackInBody(request);
     const refusal: Refusal | null = attack || tool ? "blocked" : sending && entry !== "ok" ? entry : null;
     const kind = kindOf(path, facts.admin);
-    if (kind === "secrets" || kind === "admin" || kind === "api") return trap(trip, kind, facts, refusal === null);
+    const forced = !tool && isForced(request, sending || attack !== null);
+    if ((kind === "secrets" || kind === "admin" || kind === "api") && !forced) return trap(trip, kind, facts, refusal === null);
 
-    if (attack) later(trip, store.note(visit, host, "attack", `Tried a ${attack} on ${path}`));
-    else if (tool) later(trip, store.note(visit, host, "tool", `Opened ${path} with a hacking tool`));
+    const note = (signal: Signal, text: string) => {
+      if (!forced) later(trip, store.note(visit, host, signal, text));
+    };
+    if (attack) note("attack", `Tried a ${attack} on ${path}`);
+    else if (tool) note("tool", `Opened ${path} with a hacking tool`);
     if (refusal) return refuse(request, refusal);
-    if (kind === "private") {
-      later(trip, store.note(visit, host, "probe", `Looked for ${path}`));
-      return missingPage(trip);
-    }
 
     const answer = await ask(request);
-    if (kind && (await isAbsent(answer, request, facts.blank, ask))) {
-      later(trip, store.note(visit, host, kind, `Looked for ${path}`));
-    } else {
+    const isAbsentHere = kind !== null && (await isAbsent(answer, request, facts.blank, ask));
+    if (isAbsentHere || kind === "secrets" || kind === "private") {
+      note(kind === "guess" ? "guess" : "probe", `Looked for ${path}`);
+    } else if (!forced) {
       watchSignIn(trip, answer);
+    }
+    if ((kind === "secrets" || kind === "private") && !isAbsentHere) {
+      // The site has this file by mistake. Nobody gets it.
+      answer.body?.cancel().catch(() => {});
+      return missingPage(trip);
     }
     return protect(answer, secure);
   }
@@ -173,8 +184,7 @@ export function createGate<Ctx extends Context>(
   function meet(trip: Trip): void {
     const { host, store, ctx } = trip;
     if (now() - (met.get(host) ?? 0) < MEET_EVERY) return;
-    if (met.size >= 200) met.clear();
-    met.set(host, now());
+    keepInMind(met, host, now());
     const work = soon(store.site(host, true)).then((site) => (site.checkDue ? check(trip) : undefined));
     ctx.waitUntil(work.catch((error: unknown) => console.error("The shield's memory did not answer:", error)));
   }
@@ -229,7 +239,8 @@ export function createGate<Ctx extends Context>(
       return await handle({
         request,
         url,
-        host: url.hostname,
+        // "example.com." is the same site as "example.com".
+        host: url.hostname.replace(/\.$/, ""),
         path: url.pathname,
         secure: url.protocol === "https:",
         sending: isSending(request),
@@ -248,6 +259,23 @@ export function createGate<Ctx extends Context>(
 
 function isSending(request: Request): boolean {
   return !["GET", "HEAD", "OPTIONS"].includes(request.method) || request.headers.get("upgrade")?.toLowerCase() === "websocket";
+}
+
+/**
+ * True if a page made the visitor's browser send this: a picture on another site, a form that sends itself,
+ * a link with an attack in it. That's never held against the visitor, or any site could get them blocked.
+ * A program can claim the same, but then it finds no trap, and its attacks are refused all the same.
+ */
+function isForced({ headers }: Request, acts: boolean): boolean {
+  const from = headers.get("sec-fetch-site");
+  const part = headers.get("sec-fetch-dest");
+  const isOpened = headers.get("sec-fetch-mode") === "navigate" && !acts;
+  return (part !== null && part !== "document" && part !== "empty") || ((from === "cross-site" || from === "same-site") && !isOpened);
+}
+
+function keepInMind<T>(map: Map<string, T>, host: string, value: T): void {
+  if (map.size >= MOST_IN_MIND) map.clear();
+  map.set(host, value);
 }
 
 /** Kept so the trap can still read a typed login after the site has seen the request. A big upload would fill the memory. */
